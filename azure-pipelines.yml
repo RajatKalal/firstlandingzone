@@ -1,0 +1,151 @@
+trigger:
+  - main
+  - feature/*
+
+
+
+pool: kalalagent
+
+# ------------------- Terraform Init & Plan -------------------
+jobs:
+- job: terraform
+  displayName: 'Terraform Init & Plan'
+  steps:
+
+  # 1️⃣ Install Terraform
+  - task: TerraformInstaller@1
+    displayName: 'Install Terraform'
+    inputs:
+      terraformVersion: '1.7.5'
+
+  # 2️⃣ Verify Terraform
+  - powershell: |
+      where terraform
+      terraform version
+    displayName: 'Verify Terraform Installation'
+
+    # 3️⃣ Terraform Init
+  - task: AzureCLI@2
+    displayName: 'Terraform Init'
+    inputs:
+      azureSubscription: 'kalalserviceconnection'
+      scriptType: 'ps'
+      scriptLocation: 'inlineScript'
+      inlineScript: |
+        terraform init `
+          -backend-config="resource_group_name=kalalrg" `
+          -backend-config="storage_account_name=kalalstorage" `
+          -backend-config="container_name=tfstate" `
+          -backend-config="key=terraform.tfstate"
+      workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+
+      # 4️⃣ Terraform Plan
+  - task: TerraformTask@5
+    displayName: 'Terraform Plan'
+    inputs:
+      provider: 'azurerm'
+      command: 'plan'
+      workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+      environmentServiceNameAzureRM: 'kalalserviceconnection'
+      backendServiceArm: 'kalalserviceconnection'
+      backendAzureRmOverrideSubscriptionID: 'ff4b8dcc-265a-4fdf-9501-146b37e6ac66'
+      backendAzureRmResourceGroupName: 'kalalrg'
+      backendAzureRmStorageAccountName: 'kalalstorage'
+      backendAzureRmContainerName: 'tfstate'
+      backendAzureRmKey: 'terraform.tfstate'
+
+# ------------------- TFLint -------------------
+- job: RunTFLint
+  displayName: "Run TFLint"
+  dependsOn: terraform
+  steps:
+
+    # Install TFLint
+    - task: PowerShell@2
+      displayName: "Install TFLint"
+      inputs:
+        targetType: 'inline'
+        script: |
+          $url = "https://github.com/terraform-linters/tflint/releases/latest/download/tflint_windows_amd64.zip"
+          $zip = "tflint.zip"
+          $dest = "$(Build.SourcesDirectory)\tools\tflint"
+
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+
+          $env:PATH += ";$dest"
+          tflint --version
+
+    # TFLint Init
+    - task: PowerShell@2
+      displayName: "TFLint Init"
+      inputs:
+        targetType: 'inline'
+        script: |
+          $env:PATH += ";$(Build.SourcesDirectory)\tools\tflint"
+          cd $(Build.SourcesDirectory)
+          tflint --init
+
+    # TFLint Run
+    - task: PowerShell@2
+      displayName: "Run TFLint"
+      inputs:
+        targetType: 'inline'
+        script: |
+          $env:PATH += ";$(Build.SourcesDirectory)\tools\tflint"
+          cd $(Build.SourcesDirectory)
+          tflint
+
+# ------------------- Terraform Apply (MAIN ONLY) -------------------
+- deployment: apply
+  displayName: 'Terraform Apply'
+  environment: 'dev'   # ✅ manual approval + checks possible
+  dependsOn: RunTFLint
+  condition: >
+    and(
+      succeeded(),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+      ne(variables['Build.Reason'], 'PullRequest')
+    )
+  strategy:
+    runOnce:
+      deploy:
+        steps:
+
+        # Terraform Init
+        - task: TerraformTask@5
+          displayName: 'Terraform Init'
+          inputs:
+            provider: 'azurerm'
+            command: 'init'
+            workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+            environmentServiceNameAzureRM: 'kalalserviceconnection'
+            backendServiceArm: 'kalalserviceconnection'
+            backendAzureRmOverrideSubscriptionID: 'ff4b8dcc-265a-4fdf-9501-146b37e6ac66'
+            backendAzureRmResourceGroupName: 'kalalrg'
+            backendAzureRmStorageAccountName: 'kalalstorage'
+            backendAzureRmContainerName: 'tfstate'
+            backendAzureRmKey: 'terraform.tfstate'
+
+        # Terraform Apply
+        - task: TerraformTask@5
+          displayName: 'Terraform Apply'
+          inputs:
+            provider: 'azurerm'
+            command: 'apply'
+            workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+            environmentServiceNameAzureRM: 'kalalserviceconnection'
+            backendServiceArm: 'kalalserviceconnection'
+            backendAzureRmOverrideSubscriptionID: 'ff4b8dcc-265a-4fdf-9501-146b37e6ac66'
+            backendAzureRmResourceGroupName: 'kalalrg'
+            backendAzureRmStorageAccountName: 'kalalstorage'
+            backendAzureRmContainerName: 'tfstate'
+            backendAzureRmKey: 'terraform.tfstate'
+            allowTelemetryCollection: false
+            commandOptions: '-auto-approve'
+
+
+
+
+
