@@ -17,7 +17,7 @@ vms = {
     }
   }
   vm2 = {
-    nic_name    = "nic-frontend-vm-02"
+    nic_name    = "nic-backend-vm-02"
     location    = "centralindia"
     rg_name     = "rg-pilu-dev-todoapp-01"
     vnet_name   = "vnet-pilu-dev-todoapp-01"
